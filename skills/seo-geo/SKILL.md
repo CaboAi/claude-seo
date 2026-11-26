@@ -10,7 +10,7 @@ argument-hint: "[url]"
 license: MIT
 metadata:
   author: AgriciDaniel
-  version: "2.6.0"
+  version: "2.6.3"
   category: seo
 ---
 
@@ -361,8 +361,9 @@ service-area page in each language the business serves. AI assistants answer
 
 For AI Overviews or AI Mode visibility changes, check the dated product and
 core-update entries first:
-`"${CLAUDE_PLUGIN_ROOT}/scripts/claude-seo" run seo_updates.py --kind product --kind core --json`.
-Treat a stale ledger (`freshness.stale`) as incomplete.
+`"${CLAUDE_PLUGIN_ROOT}/scripts/claude-seo" run seo_updates.py --kind product --kind core --limit 0 --json`.
+`--limit 0` lists every match (the default stops at the 10 newest and sets
+`truncated`). Treat a stale ledger (`freshness.stale`) as incomplete.
 
 ## Output
 
