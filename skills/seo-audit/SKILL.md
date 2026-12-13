@@ -161,6 +161,8 @@ Omit empty optional Google API blocks (`psi`, `crux`, `crux_history`, `gsc`, `in
 | AI Search Readiness | 10% |
 | Images | 5% |
 
+If crawler gating leaves Schema / Structured Data unverified, drop it and re-spread its weight (see `references/audit-deliverables.md`).
+
 ## Report Structure
 
 Follow the full templates in `references/audit-deliverables.md`:
@@ -168,6 +170,8 @@ Follow the full templates in `references/audit-deliverables.md`:
 - **`ACTION-PLAN.md`**: Quick Wins (Days 1-7) vs Strategic Investments (Weeks 2-8), tagged with Priority, Surface (`Codebase/CMS` vs `Off-Site Accounts` vs `Hosting/DNS`), Effort, Unblocks/Depends On, Verify/Falsify Check, Leading Indicator, and a 30-Day Recheck Protocol.
 - The AI Search findings in `FULL-AUDIT-REPORT.md` must include the AI-engine index coverage table: engine, the assistants it feeds, indexed vs sitemap URLs, date checked.
 
+
+In the Images findings, report content-image alt gaps (`images-missing-alt` / `images_summary.content`), interactive control images missing alt (`control-images-missing-alt` / `images_summary.control`, accessibility finding), and unmarked decorative/UI images missing `alt=""` (`decorative-images-missing-alt`, Low severity; tracking pixels excluded) as separate findings so decorative icons and tracking pixels do not distort the content-image alt ratio.
 
 ## Priority Definitions
 
