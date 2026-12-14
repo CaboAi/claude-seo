@@ -78,6 +78,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   inspects inline JavaScript and Window event-handler attributes, skipping prose, HTML comments,
   data blocks, and inert template content. Event names must match exactly; `unloading` and
   variable names no longer cause a bfcache warning or a 25-point deduction. (#534, Afloat16)
+- **Preload checks detect unload handlers set by assignment.** Inline scripts and event-handler
+  attributes that set `window.onunload`, `self.onbeforeunload`, `document.body.onunload` or a
+  bare `onunload = ...` now raise the same bfcache signal as `addEventListener`, so such pages
+  lose the 25 unload points they were wrongly keeping; `onbeforeunload` stays reported without a
+  deduction. Template-literal event names such as ``addEventListener(`unload`, f)`` are also
+  recognized. Comparisons, longer names (`onunloadCount`, `x.onunloaded`), `onpagehide`,
+  assignments written inside JavaScript strings or comments, and clearing a handler with `null`
+  or `undefined` are not signals. (follow-up to #534)
 - **Inline images no longer exhaust the served-format probe limit.** Data URLs, blob URLs, and
   malformed or unresolved sources retain their diagnostics without consuming the HTTP(S) probe
   budget, so later web images can still be checked. Duplicate web URLs still share one probe,
@@ -256,8 +264,99 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the guard nor run code. Hook scripts, matchers, timeouts and the Claude Code arguments are
   unchanged. (#570 by @SanderYaz; issue #564, reported by chrisballam)
 
+- **GitHub Copilot CLI: the `seo-dataforseo` and `seo-posthog` agents get their MCP tools, and
+  the DataForSEO spend guard and the PostHog read-only guard cover them.** Copilot CLI names an
+  MCP tool `<server>-<tool>` (for example `dataforseo-api_request`, `posthog-exec`) and grants
+  it to a custom agent as `<server>/<tool>`, so the agents' `mcp__dataforseo__*` and
+  `mcp__posthog__exec` grants gave them no MCP tools. The agents now also list `dataforseo/*`
+  and `posthog/exec`. Copilot ignores tool names it does not recognise, and on Claude Code the
+  new names match no tool, so each product keeps only its own grant.
+  The `hooks/hooks.json` matchers and `hooks/pretool-guard.py` also accept the Copilot names
+  (both `<server>-<tool>` and `<server>/<tool>`), so those calls are budget-checked,
+  spend-logged and write-blocked exactly as under Claude Code, and `SECURITY.md` lists them as
+  gated. The `/seo` and `/seo audit` orchestrators also look for `posthog-exec` when deciding
+  whether to spawn `seo-posthog`. Claude Code behaviour is unchanged. Copilot runs these hooks
+  from 1.0.26 on (#564); on an older Copilot the guard cannot start and fails closed, so these
+  calls are denied as the file tools are. (issue #565, reported by chrisballam)
+
+- `/seo publish <article-file> [site-repo-dir]` (`skills/seo-publish`): the last step for an
+  article that already exists as a Markdown or MDX file. It runs the pre-publish SEO and MDX
+  checks (slug, YAML quoting, duplicate H1, MDX escaping, title and meta description length,
+  links, `TODO` markers, missing images), matches the site's own frontmatter fields, and commits
+  the post and its images on a `seo/<slug>` branch cut from the fetched default branch. It
+  refuses a dirty working tree, keeps article text out of shell commands (commit message and PR
+  body go through files), checks the default branch name from `origin` against a safe pattern
+  and puts `--` before every ref and path, copies only image files whose real path is inside the
+  article's folder or the site repo, refuses a slug that already exists on the fetched default
+  branch, and asks before any push, `gh pr create` or CMS publish. Writing and
+  rewriting stay with Claude Blog (`/blog write`, `/blog rewrite`). Sub-skill count is now 30
+  (23 core). (#576 by @jeremy665)
+
+- **Codex install (limited).** A Codex plugin manifest, `.codex-plugin/plugin.json`, and a
+  Codex repo marketplace, `.agents/plugins/marketplace.json`, let Codex install claude-seo with
+  `codex plugin marketplace add AgriciDaniel/claude-seo`. Only the skills run there: the 20
+  sub-agents are Claude Code definitions, and the manifest sets `"hooks": {}` so Codex does not
+  load the Claude Code guard hooks (credential isolation, DataForSEO spend gate, PostHog
+  read-only gate). The listing uses `assets/plugin-logo.png` as its icon. The Claude Code
+  marketplace entry gains `displayName: "Claude SEO"`. New tests keep the Codex manifest's
+  version, author, links and counts equal to `.claude-plugin/plugin.json`, so a release bump
+  that misses it fails CI. Its keywords are the 25 most relevant of the Claude list, the most
+  OpenAI accepts for a public submission, and a test keeps them a subset within that limit.
+  (#567 by @GamerDubz)
+
+- `scripts/product_matrix.py` and `/seo ecommerce matrix`: a product comparison matrix for GEO
+  (issue #363 by @principisimone-sys). It reads a CSV or JSON spec list and the Product JSON-LD
+  of pages already fetched with `parse_html.py` or `render_page.py` (or a saved HTML file), with
+  no network call and no new API. It prints the matrix as JSON, a Markdown or HTML table (one
+  header row, units in the headers, one product per row or per column) and optional `ItemList`
+  JSON-LD. A value the source does not state stays `null` and shows as "Unknown", every cell
+  keeps its source (file plus CSV row and column, or a JSON pointer), units and currencies are
+  never converted, and the JSON-LD carries known values only. A value is split into a number and
+  a unit only for a known unit or currency (or the unit the column states), so `4WD`, `4x4` and
+  `4K` stay text. A short unit glued to a number (`5g`) is read only when the header or the
+  value states it, or a value in the same column writes it with a space (`10 g`), so codes such
+  as `5A`/`7A` or `5s`/`6s` stay text; ordinals (`1st`) and leading-zero codes (`0420`) stay text
+  too. A header bracket that is not a unit (`Range (WLTP)`) stays part of the header. `Price`,
+  `Price (MSRP)` and `Price (sale)` stay separate columns, and only the plain or current selling
+  price becomes `Offer.price` (an MSRP or list price is left out with a note). A selling price
+  that cannot be read (`29,90`, `$30`) gives no Offer and no other price column stands in for it
+  (`price_unreadable`), and a JSON-LD `priceSpecification` typed `StrikethroughPrice` or
+  `ListPrice` is never read as the price. A JSON file is read as JSON-LD only when its top level
+  is JSON-LD, so a plain product list never loses rows. The product list must be at the top
+  level (a list, or under `products`, `items` or `itemListElement`); any other wrapper exits 2
+  and lists the candidate paths, and `--path data.products` reads exactly that list, so a
+  breadcrumb or filter list never becomes product rows. A JSON-LD top level with no Product node
+  falls back only to a plain `products` list, so an untyped `BreadcrumbList` or `ItemList` exits
+  2 with its path as a candidate instead of becoming rows. A CSV row whose cell count differs
+  from the header (an unquoted `Price (MSRP, EUR)` header or `1,299` cell) is skipped with a
+  `row_length` warning, never shifted, and a CSV with no matching row exits 2; a header or cell
+  that holds the delimiter must be quoted. A CSV with no `name` or `product` column may use
+  `Model`. `1,598` and `1.299` stay text with an
+  `ambiguous_number` warning unless `--decimal point` or `--decimal comma` says which. A Product
+  nested inside a product (`model`, `isSimilarTo`, `offers.itemOffered`) is an attribute, not an
+  extra row. Input is decoded strictly (BOM or UTF-8, or `--encoding`), the CSV delimiter is
+  detected, warnings are capped per kind with counts, and unreadable input (or no product read)
+  returns `{"ok": false, "error": ...}` with exit code 2. Documented in
+  `skills/seo-ecommerce/references/product-comparison-matrix.md`. Part of #363.
+
+- **Custom request headers for staging sites.** `fetch_page.py` and `render_page.py` take
+  `--header 'Name: Value'` (`-H`, repeatable), so a staging or beta site behind an access header
+  can be fetched. The headers go only to the URL's origin and are dropped on a redirect to any
+  other origin. They are sent on the raw HTTP path only: `fetch_page.py --render auto|always`
+  and `render_page.py` in any mode but `--mode never` refuse them (a JSON `error` with
+  `--json`), as the headless browser could only send them by fetching from outside its egress
+  guard. `Host`, the framing, connection and proxy headers, names that are not HTTP tokens, and
+  values with CR, LF or other control characters are refused. An internationalised host is
+  compared in its punycode form, so the headers reach `https://bücher.example/`. A
+  `-H 'User-Agent: ...'` wins over `--user-agent` and `--googlebot` on the origin (#397 by
+  @Anmolop97, issue #338).
+
 ### Documentation
 
+- `README.md` Install section has a Codex part that lists what does not run under Codex
+  (sub-agents, guard hooks) and the `CLAUDE_PLUGIN_ROOT` workaround for the bundled tools. (#567)
+- **Community integrations:** `docs/COMMUNITY-INTEGRATIONS.md` lists claude-seo-specstream
+  (issue #572, Specstreamai) and keyword-research-skill (issue #560, aitorsm).
 - `CLAUDE.md` describes a single public repository; the private mirror
   `AI-Marketing-Hub/claude-seo` is archived. `docs/WORKFLOW-public-private.md` is marked
   historical.
@@ -267,6 +366,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - README demo animations are re-recorded on v2.7.1 (the `/seo` command list and a full
   `/seo audit` run) and shipped as animated WebP with explicit dimensions, about 1.6 MB down to
   0.93 MB. The two video posters are resized to 640 px wide.
+- `seo-schema`, `seo-local`, `seo-maps` and `seo/references/local-schema-types.md` note that some
+  healthcare advertising regimes restrict a provider displaying or reproducing reviews or ratings
+  about itself, separately from Google's self-serving review rule, with Singapore's Healthcare
+  Services (Advertisement) Regulations 2021 as the worked example (quoted from the regulations and
+  MOH's FAQ updated Nov 2024, with the structured-data reading marked as a risk reading and a
+  not-legal-advice line).
+  The `seo-maps` LocalBusiness generation step is reconciled with the guard below it, which
+  previously contradicted it, and the guard now follows Google's rule that reviews shown on the
+  business's own site, including through an embedded widget, are self-controlled. The
+  `seo-local`, `seo-schema` and `seo-maps` audit agents point at the guidance, and the
+  `seo-plan` local-service template no longer recommends `AggregateRating` on the business's own
+  reviews page (#566 by @zhenholim-ai).
 
 ## [2.7.1] - 2026-12-01
 

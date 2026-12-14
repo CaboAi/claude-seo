@@ -20,6 +20,7 @@ Markdown templates for `FULL-AUDIT-REPORT.md` and `ACTION-PLAN.md`.
 
 1. **Stage 0: Fetch-once corpus sharing (`{domain}-audit/raw/`)**:
    - Render the homepage once with `"${CLAUDE_PLUGIN_ROOT}/scripts/claude-seo" run render_page.py <url> --mode auto --output {domain}-audit/raw/homepage.html --json` and save the JSON response to `{domain}-audit/raw/homepage.json`.
+   - Staging or beta site behind an access header the user gave you: render cannot send it, so fetch the homepage with `render_page.py <url> --mode never --header 'Name: Value' --output {domain}-audit/raw/homepage.html --json` instead (raw HTML only; the crawl and rendered checks cannot pass the gate, so say so in the report). Never write the header's value into any output. See seo-technical, "Behind an Access Header".
    - Fetch `robots.txt` and run `"${CLAUDE_PLUGIN_ROOT}/scripts/claude-seo" run sitemap_discovery.py <url> --json`, saving outputs under `{domain}-audit/raw/`.
    - Crawl internal links (default `--max-pages 100`, ceiling `500`, `--max-depth 4`, `--timeout 15`, respecting robots.txt; pass `--max-pages 500` when a full 500-page ceiling is needed) with the bundled sequential bounded BFS crawler instead of writing ad-hoc throwaway crawlers: `"${CLAUDE_PLUGIN_ROOT}/scripts/claude-seo" run crawl_site.py <url> --output {domain}-audit/raw/crawl-summary.json --json`. For a Shopify storefront whose host has a Crawler Access signature in `.shopify-env` (`"${CLAUDE_PLUGIN_ROOT}/scripts/claude-seo" run shopify_env.py precheck <url>` reports `"mode": "signed"`), crawl with the seo-shopify extension (`extensions/shopify`) instead: uncapped, sitemap-complete, and its `summary.json` and `sample.json` replace the link crawl as subagent input.
    - Read `meta` in `{domain}-audit/raw/crawl-summary.json` before delegating. If `crawl_blocked_reason` is set (`robots_status` is `unreachable_disallow_all` or `server_error_disallow_all`; `robots_http_status` and `robots_error` say why), the crawl was blocked and no pages were crawled: stop, tell the user the reason, and do not report the site as empty or score it. `robots_status` `ok` or `unavailable_4xx` (no robots.txt, crawling allowed) is a normal crawl. If `truncated` is true (`depth_limited`, `rate_limited`, the `max_pages` cap or the time limit) or `crawl_complete` is false, say in the report that the crawl was partial, with `pages_crawled` and `errors_count`, and treat site-wide counts as lower bounds. A page record with `truncated_fields` had its `title`, `meta_description` or `h1` text capped; `title_len`, `desc_len` and `h1_count` keep the original sizes.
@@ -42,7 +43,7 @@ Markdown templates for `FULL-AUDIT-REPORT.md` and `ACTION-PLAN.md`.
    - `seo-maps` -- Geo-grid rank tracking, GBP audit, review intelligence, competitor radius mapping (spawn when Local Service detected AND DataForSEO MCP available. seo-maps has no MCP tools: first get the DataForSEO maps data through the `seo-dataforseo` agent or your own DataForSEO MCP tools, then pass it in the seo-maps prompt; without it seo-maps runs the free tier. The report must say which tier was used)
    - `seo-google` -- CWV field data (CrUX), URL indexation (GSC), organic traffic (GA4) (spawn when Google API credentials detected via `"${CLAUDE_PLUGIN_ROOT}/scripts/claude-seo" run google_auth.py --check`)
    - `seo-matomo` -- Matomo Reporting API: organic traffic, landing pages, device / country splits, referrer analysis (spawn when Matomo credentials detected via `"${CLAUDE_PLUGIN_ROOT}/scripts/claude-seo" run matomo_auth.py --check`; runs alongside `seo-google` when both are configured, or as a GA4 alternative when GA4 is not)
-   - `seo-posthog` -- PostHog analytics via read-only HogQL (spawn when PostHog MCP `exec` tool `mcp__posthog__exec` or `mcp__PostHog__exec` is available; runs alongside `seo-google` or as a GA4 alternative)
+   - `seo-posthog` -- PostHog analytics via read-only HogQL (spawn when PostHog MCP `exec` tool `mcp__posthog__exec` or `mcp__PostHog__exec`, or `posthog-exec` under GitHub Copilot CLI, is available; runs alongside `seo-google` or as a GA4 alternative)
    - `seo-drift` -- Drift analysis: compare against stored baseline (spawn when drift baseline exists for the URL via `"${CLAUDE_PLUGIN_ROOT}/scripts/claude-seo" run drift_history.py <url>`)
    - `seo-ecommerce` -- Product schema, marketplace intelligence (spawn when E-commerce industry detected)
 4. **Build Ready-to-Paste Fix Kit (`{domain}-audit/fixes/`)**:
@@ -62,6 +63,12 @@ Respect robots.txt: Yes
 Follow redirects: Yes (max 3 hops)
 Timeout per page: default 15 seconds (--timeout 15)
 ```
+
+When anti-bot or WAF markers appear (challenge headers, interstitial/challenge
+pages, or sudden 403/503 responses after earlier 200s), stop all parallel
+requests to the host (including other probes and speed tests) and drop to 1
+concurrent request with a 5+ second delay between requests.
+Never try to bypass a block (no user-agent changes, proxies, or cookie replay).
 
 ## Output Files
 
@@ -196,7 +203,7 @@ If Matomo credentials are configured (`"${CLAUDE_PLUGIN_ROOT}/scripts/claude-seo
 
 ## PostHog Integration (Optional)
 
-If PostHog MCP tools (`mcp__posthog__exec` or `mcp__PostHog__exec`) are available, spawn the `seo-posthog` agent to enrich the audit with read-only HogQL analytics: organic sessions, top landing pages, conversion trends, and Core Web Vitals telemetry. Works alongside `seo-google` or as a GA4 alternative, and is constrained to read-only queries by `hooks/pretool-guard.py` on plugin installs.
+If PostHog MCP tools (`mcp__posthog__exec` or `mcp__PostHog__exec`, or `posthog-exec` under GitHub Copilot CLI) are available, spawn the `seo-posthog` agent to enrich the audit with read-only HogQL analytics: organic sessions, top landing pages, conversion trends, and Core Web Vitals telemetry. Works alongside `seo-google` or as a GA4 alternative, and is constrained to read-only queries by `hooks/pretool-guard.py` on plugin installs.
 
 ## Google Update Correlation
 
@@ -220,6 +227,7 @@ drawing conclusions. A date overlap is a hypothesis, never proof of cause.
 | URL unreachable (DNS failure, connection refused) | Report the error clearly. Do not guess site content. Suggest the user verify the URL and try again. |
 | robots.txt blocks crawling | Report which paths are blocked. Analyze only accessible pages and note the limitation in the report. |
 | Rate limiting (429 responses) | Back off and reduce concurrent requests. Report partial results with a note on which sections could not be completed. |
+| Sudden 403/503 or challenge redirect after earlier 200s | Stop the crawl, stop all parallel requests to the host, and make one slow re-request after a pause of a few minutes. Never try to bypass a block (no user-agent changes, proxies, or cookie replay). Report as a site defect only if it reproduces; otherwise report "crawler was blocked by site protection; results partial". Discard any on-page metric (H1, images, word count, metadata, schema) taken from a non-200 or challenge response. |
 | Timeout on large sites (500+ pages) | Cap the crawl at the timeout limit. Report findings for pages crawled and estimate total site scope. |
 | Subagent hits its `maxTurns` budget on a large site | Findings are not lost: every audit subagent writes a partial `output_dir/findings/*.md` after its first analysis pass and overwrites it with the complete findings before finishing. Read whatever findings file exists and merge it into the report, noting it may be partial. |
 
